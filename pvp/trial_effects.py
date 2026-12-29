@@ -501,7 +501,7 @@ def _chain(eid, a):
     raise ValueError(f'未实现的试验技能组合 {eid}')
 
 
-def _effect(sid, eid, a):
+def _effect(sid, eid, a, *, rules_version=CURRENT_RULES):
     """Compile one clearly scoped hit clause. Unknown shapes deliberately fall through."""
     if eid in _SHARED:
         return _shared_effect(sid, eid, a)
@@ -559,7 +559,8 @@ def _effect(sid, eid, a):
     if eid == 583 and len(a) == 1 and 1 <= a[0] <= 5:
         return fx.drain_pp(a[0])
     if eid == 681 and len(a) == 1 and a[0] > 0:
-        return fx.give('必中', a[0], start=fx.NEXT).then(fx.give('必暴', a[0], start=fx.NEXT))
+        sure = '攻击必中' if rules_version >= 14 else '必中'
+        return fx.give(sure, a[0], start=fx.NEXT).then(fx.give('必暴', a[0], start=fx.NEXT))
     if eid in (514, 1005, 1257) and len(a) == 1 and a[0] > 0:
         return _hp(eid, a[0], 1)
     if eid in (852, 1239, 1241) and len(a) == 2 and min(a) > 0:
@@ -1074,7 +1075,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             elif eid in _ON_HIT and (added or _valid(eid, a, _ON_HIT)):
                 hits.append((eid, a))
             else:
-                effect = _effect(sid, eid, a)
+                effect = _effect(sid, eid, a, rules_version=rules_version)
                 if effect is None:
                     continue
                 hits.append(replace(effect, terms=((eid, a),)))
@@ -1115,6 +1116,11 @@ def has(sid, eid, *, rules_version=CURRENT_RULES):
     if type(sid) is not int or type(eid) is not int:
         return False
     plan = _plan(sid, rules_version)
+    if rules_version >= 14 and eid in (2273, 2313):
+        # The engine checks these before accuracy. Their other half is an
+        # on-hit clause, so neither appears in plan.inherent.
+        args = trial_corona.RULES[eid][2].get(sid)
+        return any(isinstance(row, _Extra) and row.eid == eid and row.args == args for row in plan.hits)
     if eid == 2327:
         args = _ADDED_11[2327].get(sid, (3, 16)) if rules_version >= 11 else (3, 16)
         return (eid, args) in plan.hits

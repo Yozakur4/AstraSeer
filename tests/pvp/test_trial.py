@@ -20,12 +20,24 @@ class TrialReport(unittest.TestCase):
         self.assertEqual('当前版本尚未启用规则 14' in report, CURRENT_RULES < 14)
         self.assertIn('从 117 枚增加到 143 枚', report)
         self.assertIn('1257、1920、2133 仍待核', report)
-        for change in ('双魔盾', '处决印记', '穿限攻击', '虚拟烧伤'):
+        for change in ('双魔盾', '处决印记', '穿限攻击', '虚拟烧伤', '洞见 37989', '681 的必中仅限攻击技能',
+                       '武诛', '分别计时', '帝皇铠甲第五', '1767 [0]', '疲惫时长暂按 1 回合'):
             self.assertIn(change, report.split('## 规则 14 的结算变化')[1])
         for row in ('默认技能位 | 604 / 605 | 99.83%', '默认第五技能位 | 121 / 121 | 100.00%',
                     '全部持有者与技能组合 | 2069 / 2355 | 87.86%', '按技能编号去重 | 1814 / 1957 | 92.69%',
                     '魂印 | 146 / 146 | 100.00%'):
             self.assertIn(f'| {row} |', report)
+
+    def test_rule14_settlement_changes_do_not_create_new_coverage(self):
+        trial = {uid: pet for uid, pet in data(experimental=True).items() if uid not in DEFAULT}
+        moves = {m['id'] for pet in trial.values() for m in pet['skills']}
+        for mid in moves:
+            self.assertEqual(covered(mid, rules_version=13), covered(mid, rules_version=14), mid)
+        self.assertEqual(trial_souls.partial_for(13).keys(), trial_souls.partial_for(14).keys())
+        for soul, text in ((2009, '正防御等级'), (1920, '分别计时'),
+                           (1904, '仅减攻击伤害'), (1816, '补位后首回合')):
+            self.assertNotIn(text, explain('soul', soul, rules_version=13))
+            self.assertIn(text, explain('soul', soul, rules_version=14))
 
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report(ranked_only=True)

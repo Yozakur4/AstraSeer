@@ -1,6 +1,7 @@
 """Rule 11. Per-battle milestones, rank checks and effects passed to allies."""
 
 from .catalog import effectiveness
+from .soul_turns import next_priority
 from .state import is_control
 
 CURSES = ('诅咒', '致命诅咒', '虚弱诅咒', '烈焰诅咒')
@@ -322,6 +323,10 @@ def incoming_damage(b, u, v, kind, amount, c):
     if kind in ('攻击', '固定', '百分比'):
         if u.soul == 1769 and u.shield < v.shield:
             return amount // 2
+        # Unlike 1769, the formatted clauses of 951/1564/1904 specify only
+        # attack damage (glossary 598), not fixed or percentage packets (320/321).
+        if b.rules_version >= 14 and kind != '攻击':
+            return amount
         if u.soul in (951, 1564):
             return amount * max(0, 100 - round(100 * _rate(u, v))) // 100
         if u.soul == 1904 and u.temp['鲍尔斯避险']:
@@ -448,7 +453,7 @@ def finish(b, u, v):
             b.pp(v, -99, [b.rng.choice(ids)])
     elif u.soul == 1547:
         if 2 * v.hp > v.maxhp:
-            u.give('先制', 1, later=True, removable=False)
+            next_priority(b, u)
         if u.low:
             u.give('锁回合', 2, removable=False)
     elif u.soul == 1954:

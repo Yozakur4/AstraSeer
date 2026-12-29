@@ -1,7 +1,11 @@
 """Teams, support and move effects outside the six most played species."""
 import unittest
+from unittest.mock import patch
 from pvp import Battle
+from pvp.session import Match
+from pvp.state import CURRENT_RULES
 from tests.pvp.test_pvp_kits import duel, unit
+from tests.pvp.test_trial_session import record
 
 
 class Serpent(unittest.TestCase):
@@ -308,8 +312,10 @@ class Mystic(unittest.TestCase):
         self.assertEqual(v.charges['下击易伤'], 1)
         b.execute(v, 31090, True)
         self.assertEqual(u.down, 0)
-        self.assertEqual(u.effects['先制'].value, 1)
-        self.assertTrue(u.effects['必中'].value)
+        b.turn += 1
+        b.start()
+        self.assertEqual(b.priority(0, 37511), 1)
+        self.assertTrue(u.value('必中'))
 
     def test_sacrifice_passes_shield_and_lock_decay(self):
         b = Battle([unit(4676), 3432], [unit(4946)])
@@ -337,6 +343,61 @@ class Mystic(unittest.TestCase):
         self.assertFalse(b.reverse_down(v))
         b.execute(u, 37511, True)
         self.assertTrue(all(v.pp[m.id] == 0 for m in v.skills.values() if m.attack))
+
+
+@patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+class MysticPriority(unittest.TestCase):
+    @staticmethod
+    def game(speed=500, experimental=False, version=14):
+        mystic = dict(uid=4676, panel={'hp': 6000, 'spe': speed})
+        # Keep the opponent alive through two drains and the attribute penalty.
+        foe = dict(uid=3432, soul=748, panel={'hp': 6000, 'spe': 350}, resist={'百分比': 20})
+        return Match([mystic], [foe], seed=17, experimental=experimental, rules_version=version)
+
+    def test_fifth_after_28809_and_opposing_attack_in_both_orders(self):
+        for experimental in (False, True):
+            for speed, first, legacy in ((500, 0, (1, 0)), (180, 1, (2, 2))):
+                for version in (13, 14):
+                    with self.subTest(experimental=experimental, speed=speed, version=version):
+                        game = self.game(speed, experimental, version)
+                        b = game.battle
+                        u = b.front(0)
+                        self.assertEqual((u.soul, b.priority(0, 37511)), (1878, 0))
+                        game.play(28809, 31090)
+                        self.assertEqual(b.initiative[0], first)
+                        second, third = (3, 2) if version == 14 else legacy
+                        self.assertEqual(b.priority(0, 37511), second)
+                        self.assertEqual(b.priority(0, 37509), 3 + second)
+                        self.assertTrue(u.value('必中'))
+                        game.play(37511, 25653)
+                        self.assertEqual((b.turn, u.pp[37511], b.priority(0, 37511)), (3, 4, third))
+                        self.assertFalse(u.value('必中'))
+                        replay = Match.replay(record(game), experimental=experimental)
+                        self.assertEqual(b.snapshot(), replay.battle.snapshot())
+                        self.assertEqual(b.rng.getstate(), replay.battle.rng.getstate())
+
+    def test_only_skill_or_only_soul(self):
+        for own, opposing, bonus, sure in ((28809, 25653, 2, False), (37509, 31090, 1, True)):
+            with self.subTest(own=own, opposing=opposing):
+                game = self.game()
+                game.play(own, opposing)
+                b = game.battle
+                self.assertEqual((b.priority(0, 37511), bool(b.front(0).value('必中'))), (bonus, sure))
+
+    def test_purge_removes_skill_bonus_but_keeps_soul_priority_and_accuracy(self):
+        for speed in (500, 180):
+            with self.subTest(speed=speed):
+                game = self.game(speed)
+                game.play(28809, 31090)
+                b = game.battle
+                u = b.front(0)
+                self.assertTrue(b.purge(u))
+                self.assertEqual(b.priority(0, 37511), 1)
+                self.assertTrue(u.value('必中'))
+                self.assertFalse(b.purge(u))
+                game.play(37511, 25653)
+                self.assertEqual(b.priority(0, 37511), 0)
+                self.assertFalse(u.value('必中'))
 
 
 class Radiance(unittest.TestCase):

@@ -1,5 +1,7 @@
 """1746. Glossary 391–398 distinguishes the slot counter from the pet counter."""
 
+from .soul_turns import next_priority
+
 MARKS = {
     1394: (
         4169,
@@ -47,7 +49,7 @@ def finish(b, u, v):
     if initial and u.hp > initial:
         u.give('锁回合', 2, removable=False)
     if u.hp < initial:
-        u.give('先制', 1, 1, later=True, removable=False)
+        next_priority(b, u)
     if u.low:
         for name in ('免固定', '免百分比'):
             u.give(name, 1, later=True, removable=False)

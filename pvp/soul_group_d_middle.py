@@ -445,6 +445,10 @@ def prepare(b, c):
         # 372. Bypass shield absorption without removing the shield.
         c.ignore_shield = True
         if _attack_wuzhu(c):
+            if b.rules_version >= 14:
+                # 2009 clause 2. Reuse the per-cast -abs(stage) flag carried
+                # across segments. It does not enable any review_terms.
+                c.review_defense = True
             c.multiplier *= 1 + min(10, (v.shield + v.cover) // 100) / 10
             if v.hp * 2 > v.maxhp:
                 c.multiplier *= 1.5

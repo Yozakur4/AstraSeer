@@ -2,6 +2,7 @@
 
 from .catalog import STAGES
 from .soul_fire import matches_status
+from .soul_turns import next_priority
 
 MARKS = {
     393: (3033, 723, (1, 0), "阵亡清对手回合和 PP，转存强化至下一只。", "双方同时退场、锁强化顺序待核。"),
@@ -118,10 +119,13 @@ def attack(c):
 
 
 def enter(b, u, v):
+    # Glossaries 355 and 410. An end-of-turn replacement is already entering
+    # its next turn. A voluntary switch still uses the current turn.
+    turn = u.turn if b.rules_version >= 14 else b.turn
     if u.soul == 1081:
-        u.memory.setdefault('魔莲首次', b.turn)
+        u.memory.setdefault('魔莲首次', turn)
     elif u.soul == 1229:
-        u.charges['辛初登'] = b.turn
+        u.charges['辛初登'] = turn
     elif u.soul == 1258 and u.memory['蓄力层'] >= 6:
         u.give('免异常', 1, removable=False)
     elif u.soul == 1664:
@@ -129,7 +133,7 @@ def enter(b, u, v):
     elif u.soul == 1816:
         if u.entries == 1 or u.memory.pop('山祇再临', False):
             u.give('弹控', 1, removable=False)
-            u.charges['山祇恩怜'] = b.turn
+            u.charges['山祇恩怜'] = turn
         else:
             u.shield += 300
     elif u.soul == 1819:
@@ -336,7 +340,8 @@ def incoming_damage(b, u, v, kind, amount, c):
 
 
 def lethal_damage(b, u, v, kind, amount, c):
-    chance = 1 - 0.25 * (b.turn - u.memory['魔莲首次'])
+    turn = u.turn if b.rules_version >= 14 else b.turn
+    chance = 1 - 0.25 * (turn - u.memory['魔莲首次'])
     return u.hp - 1 if chance > 0 and b.chance(chance) else amount
 
 
@@ -387,7 +392,8 @@ def used(b, c):
     if u.soul == 1257 and b._current_attack(c, u, v):
         if not b.inflict(u, v, '害怕', chance=c.user_hp_at_use / c.user_maxhp_at_use):
             b.heal(u, u.maxhp // 3, skill=False)
-            u.give('先制', 1, later=True)
+            # Retain the existing purge behavior until 1257 is verified.
+            next_priority(b, u, removable=True)
     elif u.soul == 1258 and attack(c):
         if u.memory['蓄力层']:
             if not u.temp['免扣蓄力']:

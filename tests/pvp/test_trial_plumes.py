@@ -3,8 +3,57 @@
 import unittest
 from unittest.mock import patch
 from pvp import registry, trial_souls, trial_passives as trial
+from pvp.session import Match
+from pvp.state import CURRENT_RULES
+from tests.pvp.test_trial_session import record
 from tests.pvp.test_trial_watchers import battle, cast
 from tests.pvp.test_trial_spans import advance
+
+
+@patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+class ElderPriority(unittest.TestCase):
+    @staticmethod
+    def game(version):
+        elder = dict(uid=4716, panel={'hp': 6000})
+        foe = dict(uid=2724, moves=(10008, 10390, 12007, 20030), panel={'hp': 6000})
+        # This seed keeps overclock out of the five priority samples.
+        return Match([elder], [foe], experimental=True, rules_version=version, seed=22)
+
+    def test_28958_does_not_replace_the_five_turn_entry_bonus(self):
+        for version in (13, 14):
+            with self.subTest(version=version):
+                game = self.game(version)
+                b = game.battle
+                priorities = [b.priority(0, 28958)]
+                for mid in (28958, 37762, 28957, 37787, 37764):
+                    game.play(mid, 20030)
+                    self.assertNotIn('超频', b.front(0).status)
+                    priorities.append(b.priority(0, 28958))
+                expected = [1, 3, 3, 1, 1, 0] if version == 14 else [1, 2, 2, 0, 0, 0]
+                self.assertEqual(priorities, expected)
+                replay = Match.replay(record(game), experimental=True)
+                self.assertEqual(b.snapshot(), replay.battle.snapshot())
+                self.assertEqual(b.rng.getstate(), replay.battle.rng.getstate())
+
+    def test_purge_removes_only_the_skill_bonus(self):
+        game = self.game(14)
+        game.play(28958, 20030)
+        b = game.battle
+        self.assertTrue(b.purge(b.front(0)))
+        self.assertEqual(b.priority(0, 28958), 1)
+        self.assertFalse(b.purge(b.front(0)))
+
+    def test_entry_recounts_full_slots_after_switch(self):
+        for count in (0, 1, 3):
+            with self.subTest(count=count):
+                b, u, _ = battle(4716, rules_version=14)
+                b.switch(0, 1)
+                for mid in list(u.pp)[count:]:
+                    u.pp[mid] -= 1
+                b.switch(0, 0)
+                for turn in range(count + 1):
+                    self.assertEqual(b.priority(0, 28958), int(turn < count))
+                    advance(b)
 
 
 class PlumeTiming(unittest.TestCase):

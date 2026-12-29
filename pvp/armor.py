@@ -35,11 +35,16 @@ def active(b, side, key):
     return b.party[side].get(key, 0) >= b.turn
 
 
-def mark(b, side, key):
+def mark(b, side, key, *, entry_turn=None):
     owner = side if key in (GOLD, ROCK) else 1-side
     if any(u.uid == 4930 for u in b.members(owner)):
-        if b.party[side].get(key, 0) != b.turn+4:
-            b.party[side][key] = b.turn+4
+        # 2125, glossary 355. A replacement can enter on the next turn while
+        # the battle is still closing this one. A second trigger cannot shorten it.
+        start = entry_turn if b.rules_version >= 14 and entry_turn is not None else b.turn
+        previous = b.party[side].get(key, 0)
+        expires = max(previous, start + 4) if b.rules_version >= 14 else start + 4
+        if previous != expires:
+            b.party[side][key] = expires
             b.note(b.front(side), '阵营获得'+key)
 
 
@@ -60,7 +65,7 @@ def resistance(b, u, status):
 def enter(b, u):
     v = b.enemy(u)
     for key in MARKS:
-        mark(b, u.side if key in (GOLD, ROCK) else v.side, key)
+        mark(b, u.side if key in (GOLD, ROCK) else v.side, key, entry_turn=u.turn)
     # 2125 的“每未触发 1 种”暂按本次登场内累加，跨次登场不叠加，待实战核对。
     failures = 0
     for op in (lambda: b.purge(v), lambda: b.clear_stages(v), lambda: b.cleanse(u))[:count(b)]:

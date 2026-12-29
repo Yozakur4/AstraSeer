@@ -1,5 +1,6 @@
 """Signed threshold and party listeners for marks 976, 1605 and 1751."""
 
+from .soul_turns import next_priority
 from .trial_extra_i_common import acted
 
 MARKS = {
@@ -85,7 +86,7 @@ def tide_finish(b, u, v):
     if u.temp['缔笙观察'] != (v.slot, v.entries):
         return
     if v.hp <= u.temp['缔笙对方体力']:
-        u.give('先制', 1, 1, later=True, removable=False)
+        next_priority(b, u)
     if v.hp >= u.temp['缔笙对方体力']:
         b.heal(u, u.maxhp // 3, skill=False)
 

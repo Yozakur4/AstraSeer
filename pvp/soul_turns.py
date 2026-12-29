@@ -2,6 +2,14 @@
 
 from .catalog import STAGES
 
+NEXT_PRIORITY = '魂印下回合先制'
+
+
+def next_priority(b, u, *, removable=False):
+    """A one-turn soul bonus must not replace the two skill turns of 843."""
+    key = NEXT_PRIORITY if b.rules_version >= 14 else '先制'
+    u.give(key, 1, later=True, removable=removable)
+
 
 MARKS = {
     836: (

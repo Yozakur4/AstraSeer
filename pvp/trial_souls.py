@@ -353,18 +353,31 @@ _V13 = {
 _MAGIC_SHIELDS = '暗影魔盾闪避物理攻击，幽冥魔盾闪避特殊攻击，必中除外'
 _V14 = {
     **_V13,
+    951: replace(_V13[951], active='满体受攻加先制，非满受攻回血。击败提高攻击增减伤与命中秒杀概率'),
     993: replace(_V13[993], active=_V13[993].active + '。' + _MAGIC_SHIELDS,
                  missing='受疗降低时的折算与附伤类型待核'),
+    1257: replace(_V13[1257], active=_V13[1257].active + '害怕未触发时的先制与技能分别计时',
+                  missing='害怕同类范围、多段反弹取整、魂印先制能否被消除待核'),
     **{sid: replace(_V13[sid], active=_V13[sid].active + f'。机械领域将攻击伤害限制到最大体力的 {rate}%，穿限除外')
        for sid, rate in ((1408, 60), (1580, 40))},
     1547: replace(_V13[1547], active=_V13[1547].active + '。处决印记上限 2 层，满层仍可进入处决，补位从出战回合起算 3 回合'),
+    1564: replace(_V13[1564], active='按克制关系取 15% 或 30% 攻击增减伤和恢复，回合初强化或无视强化',
+                  missing='属性变化后的倍率取样时点待核'),
     1729: replace(_V13[1729], active=_V13[1729].active + '。对手无烧伤和流血时令对手双防和速度 +1 并禁疗'),
     1769: replace(_V13[1769],
                   active='免石化，比较护盾增伤减伤，按体力加盾或回血附伤。' + _MAGIC_SHIELDS
                          + '。用招后双盾并存时触发灵魂干涉，100% 尝试使对手疲惫',
                   missing='疲惫持续回合与重复触发时点待核'),
+    1816: replace(_V13[1816], active=_V13[1816].active + '补位后首回合转化可续山祇恩怜',
+                  missing='未转化时的跨回合保留与盾罩计入回复上限待核'),
     1833: replace(_V13[1833], active=_V13[1833].active + '回合初对手是否烧伤计入炎兽的虚拟烧伤',
                   missing='自身虚拟烧伤与闪避续时、焚烬免疫和多次挥发次序待核'),
+    1904: replace(_V13[1904], active='回合初异常时闪避攻击，被命中仅减攻击伤害，战阶末麻痹再判断回血',
+                  missing='必中多段与异常中途解除时点待核'),
+    1920: replace(_V13[1920], active=_V13[1920].active + '。登场先制与技能先制分别计时',
+                  missing='先制叠加和消除、超频合并时长、回气第一回合和麻痹判定次数待核'),
+    2009: replace(_V13[2009], active=_V13[2009].active + '。攻击有武诛的对手时将其正防御等级视为负值',
+                  missing='动态特性分类、后排常驻、亮节禁低概率异常、武诛下自身弱化的投影和离场后效果待核'),
     2062: replace(_V13[2062], active=_V13[2062].active + '。存活时在场和场下均可触发指明烧伤的条件',
                   missing='虚拟烧伤的扣血、威力、续时和转化，先手与叠层顺序、比例减疗取整待核'),
 }
@@ -1148,10 +1161,13 @@ def original_after_turn(b, u, v):
 
 def priority_bonus(b, u, mid):
     """Pure query. Priority is also requested when displaying available moves."""
-    if hook := get_hook(b, u, 'priority_bonus'):
-        return hook(b, u, mid) if mid in u.skills else 0
-    if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677, 4808, 3740, 3512, 4358) or mid not in u.skills:
+    if mid not in u.skills:
         return 0
+    timed = u.value(soul_turns.NEXT_PRIORITY) if b.rules_version >= 14 and u.trial_only else 0
+    if hook := get_hook(b, u, 'priority_bonus'):
+        return timed + hook(b, u, mid)
+    if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677, 4808, 3740, 3512, 4358):
+        return timed
     mark = _mark(b, u)
     if not mark:
         return 0

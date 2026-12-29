@@ -141,6 +141,128 @@ class Covenants(unittest.TestCase):
 
 # Allow explicit candidate replays in tests without changing the live default.
 @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+class NextTurnPriority(unittest.TestCase):
+    def match(self, uid, soul, version):
+        owner = dict(uid=uid, soul=soul, panel={'hp': 3000, 'spe': 400})
+        foe = dict(uid=2724, moves=(10008, 10390, 12007, 20030), panel={'hp': 6000, 'spe': 350})
+        return Match([owner], [foe], experimental=True, rules_version=version, seed=17)
+
+    def test_1547_expires_while_the_second_turn_of_843_remains(self):
+        for version in (13, 14):
+            with self.subTest(version=version):
+                game = self.match(4321, 1547, version)
+                b = game.battle
+                game.play(27841, 20030)
+                self.assertGreater(b.front(1).hp * 2, b.front(1).maxhp)
+                self.assertEqual(b.priority(0, 35613), 7 if version >= 14 else 5)
+                self.assertEqual(b.priority(0, 27840), 3 if version >= 14 else 1)
+                game.play(27840, 20030)
+                self.assertLess(b.front(1).hp * 2, b.front(1).maxhp)
+                self.assertEqual(b.priority(0, 27840), 2 if version >= 14 else 0)
+                replay = Match.replay(record(game), experimental=True)
+                self.assertEqual(replay.battle.snapshot(), b.snapshot())
+                self.assertEqual(replay.battle.rng.getstate(), b.rng.getstate())
+
+    def test_anka_and_uranus_existing_passives_are_counted_only_once(self):
+        # 35067 burns the target. 27348 also grants 843 while the target lacks paralysis.
+        for uid, soul, opener, attribute, fifth in ((4219, 1438, 35067, 27579, 35072),
+                                                    (4219, 1992, 35067, 27579, 38042),
+                                                    (4126, 1357, 27348, 27347, 34599)):
+            for version in (13, 14):
+                with self.subTest(soul=soul, version=version):
+                    owner = dict(uid=uid, soul=soul, panel={'hp': 3000, 'spe': 400})
+                    foe = dict(uid=NEUTRAL, panel={'hp': 6000, 'spe': 350})
+                    game = Match([owner], [foe], experimental=True, rules_version=version, seed=17)
+                    game.play(opener, 10008)
+                    b = game.battle
+                    bonus = 3 if uid == 4126 else 1
+                    self.assertEqual((b.priority(0, attribute), b.priority(0, fifth)), (bonus, bonus))
+                    b.purge(b.front(0))
+                    self.assertEqual((b.priority(0, attribute), b.priority(0, fifth)), (1, 1))
+
+    def test_purge_removes_only_843_and_binding_suppresses_the_remaining_bonus(self):
+        # Each opener has 843 [2, 2]. The independent soul bonus lasts one turn.
+        for uid, soul, opener, fifth in ((4321, 1547, 27841, 35620), (4386, 1605, 27997, 35945),
+                                         (4353, 1577, 27921, 35787), (4663, 1867, 28787, 37475),
+                                         (4969, 2168, 29523, 38658), (4169, 1394, 27454, 34812)):
+            for version in (13, 14):
+                with self.subTest(uid=uid, version=version):
+                    game = self.match(uid, soul, version)
+                    game.play(opener, 12007 if uid == 4169 else 20030)
+                    b = game.battle
+                    u, v = b.front(0), b.front(1)
+                    bonus = 3 if version >= 14 else 1
+                    self.assertEqual((b.priority(0, opener), b.priority(0, fifth)), (bonus, bonus))
+                    self.assertTrue(b.purge(u))
+                    self.assertEqual((b.priority(0, opener), b.priority(0, fifth)), (1, 1))
+                    self.assertTrue(b.inflict(v, u, '束缚'))
+                    self.assertEqual((b.priority(0, opener), b.priority(0, fifth)), (0, 0))
+                    b.cleanse(u)
+                    self.assertEqual((b.priority(0, opener), b.priority(0, fifth)), (1, 1))
+
+
+@patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+class AttackReductions(unittest.TestCase):
+    def test_attack_and_extra_damage_have_distinct_rates(self):
+        # SeerAPI 951, 1564 and 1904 name attack damage only. 1769 names all three.
+        for version in (13, 14):
+            for uid, foe, attack in ((3665, 4604, 80), (4338, 4950, 85), (4338, 4604, 70),
+                                     (4332, 4604, 50), (3716, 4604, 50)):
+                with self.subTest(version=version, uid=uid, foe=foe):
+                    b, u, v = battle(dict(uid=uid, panel={'hp': 2000}), foe=foe, rules_version=version)
+                    if uid == 4332:
+                        u.status['冻伤'] = u.turn + 2
+                    if uid == 3716:
+                        v.shield = 1
+                    b.trigger('start', u)
+                    extra = attack if version == 13 or uid == 3716 else 100
+                    self.assertEqual(b.damage(v, u, 100, '攻击'), attack)
+                    self.assertEqual(b.damage(v, u, 100, '固定'), extra)
+                    self.assertEqual(b.damage(v, u, 100, '百分比'), extra)
+                    self.assertEqual(b.damage(v, u, 100, '真实'), 100)
+                    if uid == 3665:
+                        b.trigger('post_ko', u)
+                        self.assertEqual(b.damage(v, u, 100, '攻击'), 70)
+                        self.assertEqual(b.damage(v, u, 20, '固定'), 14 if version == 13 else 20)
+
+    def test_1904_reads_status_at_start_not_on_the_hit(self):
+        b, u, v = battle(4332, rules_version=14)
+        b.trigger('start', u)
+        u.status['冻伤'] = u.turn + 2
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 100)
+        advance(b)
+        b.trigger('start', u)
+        b.cleanse(u)
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 50)
+        self.assertEqual(b.damage(v, u, 100, '百分比'), 100)
+        advance(b)
+        b.trigger('start', u)
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 100)
+
+    def test_order_fifth_keeps_attack_drain_and_immunity_fallback_separate(self):
+        for version in (13, 14):
+            for uid, legacy in ((3665, 128), (4338, 112), (4332, 80)):
+                for first in (False, True):
+                    for immune in (False, True):
+                        with self.subTest(version=version, uid=uid, first=first, immune=immune):
+                            b = Battle([dict(uid=4604, panel={'hp': 4000})],
+                                       [dict(uid=uid, panel={'hp': 4000})],
+                                       experimental=True, rules_version=version, seed=37)
+                            u, v = b.front(0), b.front(1)
+                            u.hp -= 400
+                            if uid == 4332:
+                                v.status['冻伤'] = b.turn + 2
+                            b.trigger('start', v)
+                            if immune:
+                                v.give('免固定', 1)
+                            c = b.execute(u, 37114, first)
+                            self.assertGreater(c.damage, 0)  # 1809 bypasses 1904's evasion.
+                            extra = legacy if version == 13 and not immune else 160
+                            self.assertEqual(v.maxhp - v.hp, c.damage + extra)
+                            self.assertEqual(u.hp, 3600 + (0 if immune else extra))
+
+
+@patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
 class JudgmentMarks(unittest.TestCase):
     def _check_judgment(self, game, victim, expected):
         lost = [victim.maxhp - victim.hp]

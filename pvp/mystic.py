@@ -32,7 +32,10 @@ def respond(b, c):
     if not b.change(u, -1, b.rng.sample(STAGES, 2)):
         v.temp['心盾'] = 1
     if c.move.attack:
-        v.give('先制', 1, 1, later=True, removable=False)
+        # 1878 and 28809/843 have separate durations. Use the engine's
+        # independent, non-removable on-field bonus slot (4676 has no
+        # entry bonus). The trigger is the opposing attack, not entry.
+        v.give('登场先制' if b.rules_version >= 14 else '先制', 1, later=True, removable=False)
         v.give('必中', 1, later=True, removable=False)
     else:
         b.damage(v, u, u.maxhp//3, '百分比')

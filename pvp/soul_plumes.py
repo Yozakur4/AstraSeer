@@ -2,6 +2,7 @@
 
 from .catalog import effectiveness, same_type
 from .soul_fire import matches_status
+from .soul_turns import next_priority
 from .state import CONTROL, WEAK
 
 MARKS = {
@@ -106,7 +107,9 @@ def enter(b, u, v):
         u.give('长老限粉', 1, removable=False)
         u.memory.pop('长老回气', None)
         if n := len(full(u)):
-            u.give('先制', n, removable=False)
+            # 1920 is an entry passive. Keep its clock separate from the
+            # removable skill bonus of 28958 (843, glossary 313).
+            u.give('登场先制' if b.rules_version >= 14 else '先制', n, removable=False)
     elif u.soul == 1864 and v.hp == v.maxhp:
         b.inflict(u, v, '烧伤', 1 + len(full(v)))
     elif u.soul == 1842:
@@ -353,7 +356,7 @@ def finish(b, u, v):
         b.damage(u, v, 100, '真实')
     elif u.soul == 1867 and not v.temp['实受攻击伤害']:
         if not b.inflict(u, v, '焚烬', chance=0.5 + u.memory['凌虎焚烬'] / 10):
-            u.give('先制', 1, later=True, removable=False)
+            next_priority(b, u)
             u.give('凌虎烧伤', 1, later=True, removable=False)
 
 

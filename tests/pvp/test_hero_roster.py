@@ -3,10 +3,12 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, terms
+from pvp import Battle, attack_rules, terms
+from pvp.session import Match
 from pvp.soul_group_d_middle import _LOW_CHANCE_11, _NO_LOW_CHANCE_11
 from pvp.state import CURRENT_RULES, Cast
 from tests.pvp import NEUTRAL
+from tests.pvp.test_trial_session import record
 
 
 class HeroRoster(unittest.TestCase):
@@ -158,3 +160,60 @@ class HeroExpansion(unittest.TestCase):
                         self.assertIn(mid, b.actions(0))
                         b.step(mid, 17226)
                         self.assertEqual(u.last_move, mid)
+
+
+@patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+class WuzhuDefense(unittest.TestCase):
+    def test_opener_and_fifth_use_the_projected_defense_before_clearing_boosts(self):
+        owner = dict(uid=4800, panel={'hp': 6000, 'spe': 600})
+        foe = dict(uid=3716, soul=1769, panel={'hp': 6000, 'spe': 100, 'def': 240})
+        for version in (13, 14):
+            for mid, old_defense in ((38086, 480), (38088, 240)):
+                with self.subTest(version=version, mid=mid):
+                    game = Match([owner, 5000, 4677, 3033], [foe], experimental=True,
+                                 rules_version=version, seed=17)
+                    game.play(29150, 28456)
+                    target = game.battle.front(1)
+                    self.assertEqual(target.stages['def'], 2)
+                    self.assertEqual(target.effects['武诛'].stop - target.turn, 2)
+                    game.play(mid, 28456)
+                    trace = game.steps[-1]['trace']
+                    packet, = (e for e in trace['events'] if e['skill'] == mid and e['kind'] == '攻击')
+                    self.assertEqual(packet['crit'], mid == 38088)
+                    self.assertEqual(packet['formula']['defense'], 120 if version == 14 else old_defense)
+                    self.assertFalse(target.value('武诛'))
+                    self.assertFalse(any(r.get('review') for r in trace['rules']))
+                    replay = Match.replay(record(game), experimental=True)
+                    self.assertEqual(game.battle.snapshot(), replay.battle.snapshot())
+                    self.assertEqual(game.battle.rng.getstate(), replay.battle.rng.getstate())
+
+    def test_special_multi_hit_projects_each_segment_but_not_another_cast(self):
+        owner = dict(uid=4800, moves=(38100, 29149, 29150, 38086), panel={'hp': 6000})
+        foe = dict(uid=2724, panel={'hp': 6000, 'spd': 240})
+        b = Battle([owner, 5000], [foe], experimental=True, rules_version=14, seed=1, audit=True)
+        b.start()
+        u, v = b.front(0), b.front(1)
+        v.stages['spd'] = 2
+        c = b.execute(u, 38100, False)
+        packets = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+        self.assertGreater(c.hits, 1)
+        self.assertEqual([p['formula']['defense'] for p in packets], [120] * c.hits)
+        self.assertEqual(v.stages['spd'], 2)
+        self.assertFalse(v.value('武诛'))
+        extra = Cast(u, v, u.skills[38100], False, bonus=True)
+        self.assertEqual(attack_rules.stats(extra, 'spa', 'spd', rules_version=14)[1], 480)
+
+    def test_no_mark_ignores_boost_and_neither_branch_reverses_a_drop(self):
+        for marked, stage, defense in ((False, 2, 240), (False, -2, 120), (True, -2, 120)):
+            with self.subTest(marked=marked, stage=stage):
+                foe = dict(uid=2724, panel={'hp': 6000, 'def': 240})
+                b = Battle([4800, 5000] if marked else [4800], [foe], experimental=True,
+                           rules_version=14, seed=17, audit=True)
+                b.start()
+                u, v = b.front(0), b.front(1)
+                self.assertEqual(bool(v.value('武诛')), marked)
+                v.stages['def'] = stage
+                c = b.execute(u, 38088, False)
+                self.assertFalse(c.crit)
+                self.assertEqual(c._formula['defense'], defense)
+                self.assertEqual(v.stages['def'], stage)

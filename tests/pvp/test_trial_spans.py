@@ -1,9 +1,10 @@
 """Rule 11. Round effects should have independent activation, removal and expiry."""
 
 import unittest
+from unittest.mock import patch
 
-from pvp import registry, trial_effects
-from pvp.state import Cast
+from pvp import Battle, registry, trial_effects
+from pvp.state import CURRENT_RULES, Cast
 from tests.pvp.test_trial_classic import paired, supported
 
 
@@ -17,6 +18,45 @@ def advance(b):
 
 
 class RoundWindows(unittest.TestCase):
+    def jetro(self, version):
+        # Swap one slot for non-guaranteed 迷惑. Keep 散云迅影 and 千影之封.
+        team = dict(uid=4358, moves=[35809, 20190, 27934, 35813, 38358], panel={'hp': 6000})
+        b = Battle([team], [dict(uid=2724, panel={'hp': 6000})],
+                   experimental=True, seed=17, rules_version=version)
+        b.start()
+        u = b.front(0)
+        b.execute(u, 27934, True)
+        self.assertFalse(u.value('必中') or u.value('攻击必中') or u.value('必暴'))
+        return b, u, b.front(1)
+
+    @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+    def test_681_sure_hit_only_covers_attacks_for_the_next_two_turns(self):
+        for version in (13, 14):
+            with self.subTest(version=version):
+                b, u, v = self.jetro(version)
+                advance(b)
+                v.temp['闪避'] = 1
+                self.assertEqual(b.execute(u, 20190, True).evaded, version == 14)
+                advance(b)
+                v.temp['闪避'] = 1
+                attack = b.execute(u, 35809, True)
+                self.assertTrue(attack.crit and attack.damage > 0)
+                advance(b)
+                self.assertFalse(u.value('必中') or u.value('攻击必中') or u.value('必暴'))
+                v.temp['闪避'] = 1
+                self.assertTrue(b.execute(u, 35809, True).evaded)
+
+    @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+    def test_681_purge_and_independent_sure_hit(self):
+        b, u, v = self.jetro(14)
+        advance(b)
+        self.assertTrue(u.value('攻击必中') and u.value('必暴'))
+        u.give('必中', 1, removable=False)
+        b.purge(u)
+        self.assertFalse(u.value('攻击必中') or u.value('必暴'))
+        v.temp['闪避'] = 1
+        self.assertFalse(b.execute(u, 20190, True).evaded)
+
     def test_642_hit_and_662_critical_only(self):
         b, c = paired(4509, 36609)
         u, v = c.user, c.target

@@ -1,10 +1,83 @@
 """Rule 11. Conditional loadout interactions and signature checks."""
 
 import unittest
-from pvp import registry, trial_effects
+from unittest.mock import patch
+
+from pvp import Battle, registry, trial_effects
+from pvp.session import Match
+from pvp.state import CURRENT_RULES
+from pvp.terms import references
 from tests.pvp.test_trial_classic import paired, supported
+from tests.pvp.test_trial_session import record
 from tests.pvp.test_trial_watchers import cast
 from tests.pvp.test_trial_spans import advance
+
+
+class ConditionalAttacks(unittest.TestCase):
+    def test_only_reviewed_signatures_expose_the_engine_query(self):
+        for mid, eid in ((38273, 2273), (37860, 2273), (37989, 2313)):
+            self.assertFalse(trial_effects.has(mid, eid, rules_version=13))
+            self.assertTrue(trial_effects.has(mid, eid, rules_version=14))
+        self.assertFalse(trial_effects.has(37860, 1445, rules_version=14))
+        self.assertFalse(trial_effects.has(37989, 2240, rules_version=14))
+        swapped = {'38273': [[2273, [100, 10]]], '37860': [[2273, [99, 30]]],
+                   '37989': [[2313, [2]]], '34894': [[2313, [3]]]}
+        self.addCleanup(trial_effects._plan.cache_clear)
+        with patch.dict(references()['skills'], swapped):
+            trial_effects._plan.cache_clear()
+            for mid, rows in swapped.items():
+                self.assertFalse(trial_effects.has(int(mid), rows[0][0], rules_version=14))
+
+    @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+    def test_2273_adds_three_only_against_an_attack_before_the_hit_roll(self):
+        for version in (13, 14):
+            for uid, mid, args in ((4872, 38273, [99, 30]), (4745, 37860, [100, 10])):
+                for against in (38461, 27495):
+                    with self.subTest(version=version, mid=mid, against=against):
+                        game = Match([dict(uid=uid, panel={'hp': 5000, 'spe': 100})],
+                                     [dict(uid=4184, soul=1580, panel={'hp': 4000, 'spe': 900})],
+                                     experimental=True, rules_version=version, seed=37)
+                        b = game.battle
+                        rng = b.rng.getstate()
+                        attack = against == 38461
+                        self.assertEqual(b.priority(0, mid), 3)
+                        self.assertEqual(b.priority(0, mid, against=against), 6 if attack and version == 14 else 3)
+                        self.assertEqual(b.rng.getstate(), rng)
+                        game.play(mid, against)
+                        self.assertEqual(b.initiative, (1, 0) if attack and version == 13 else (0, 1))
+                        row, = [r for r in game.steps[0]['trace']['rules']
+                                if r.get('seerapi') == [dict(effect_id=2273, args=args)]]
+                        self.assertEqual(row['triggered'], attack)
+                        replay = Match.replay(record(game), experimental=True)
+                        self.assertEqual(replay.battle.snapshot(), b.snapshot())
+                        self.assertEqual(replay.battle.rng.getstate(), b.rng.getstate())
+
+    @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+    def test_2313_pierces_attack_immunity_and_drains_only_without_it(self):
+        for version in (13, 14):
+            for guard in ('无', '回合', '次数', '封攻'):
+                with self.subTest(version=version, guard=guard):
+                    b = Battle([dict(uid=4105, panel={'hp': 5000})],
+                               [dict(uid=4184, soul=1580, panel={'hp': 3000})],
+                               experimental=True, rules_version=version, audit=True, seed=37)
+                    u, v = b.front(0), b.front(1)
+                    b.start()
+                    if guard == '回合':
+                        v.give('免攻', 1, removable=False)
+                    elif guard == '次数':
+                        v.charges['免攻'] = 1
+                    elif guard == '封攻':
+                        u.give('封攻', 1)
+                    c = b.execute(u, 37989, True)
+                    protected = guard in ('回合', '次数')
+                    invalid = guard == '封攻' or (version == 13 and protected)
+                    self.assertEqual(c.invalid, invalid)
+                    self.assertEqual(c.broke_guard, version == 14 and protected)
+                    self.assertEqual(c.damage > 0, not invalid)
+                    if guard == '次数':
+                        self.assertEqual(v.charges['免攻'], int(version == 14))
+                    losses = [e['loss'] for e in b.ledger.report(b)['events'] if e['kind'] == '百分比']
+                    self.assertEqual(losses, [v.maxhp // 3] if guard == '无' else [])
 
 
 class RosterClauses(unittest.TestCase):

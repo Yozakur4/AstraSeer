@@ -2,6 +2,7 @@
 
 from .catalog import effectiveness
 from .oracle import draw
+from .soul_turns import next_priority
 from .state import CONTROL, RESTRICT, WEAK, control_names
 from .trial_extra_c_common import FEMALE
 
@@ -353,7 +354,7 @@ def finish(b, u, v):
         b.reverse_up(v)
     elif u.soul == 1577 and u.hp < v.hp:
         b.change(u, 1)
-        u.give('先制', 1, 1, later=True, removable=False)
+        next_priority(b, u)
     elif u.soul == 1580 and domain(u):
         if u.temp['实受攻击伤害']:
             if u.value('机械领域'):

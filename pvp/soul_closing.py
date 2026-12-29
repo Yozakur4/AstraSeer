@@ -1,6 +1,7 @@
 """Rule 11. Shared side marks, consumables and actual HP-loss reactions."""
 
 from . import field_rules
+from .soul_turns import next_priority
 
 MARKS = {
     744: (
@@ -241,7 +242,7 @@ def finish(b, u, v):
             b.inflict(u, v, b.rng.choice(('麻痹', '害怕')))
     elif u.soul == 2168:
         if u.hp < v.hp:
-            u.give('先制', 1, later=True, removable=False)
+            next_priority(b, u)
         elif u.hp > v.hp:
             b.inflict(u, v, '束缚')
     elif u.soul == 2145:

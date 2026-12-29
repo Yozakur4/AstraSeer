@@ -1,9 +1,12 @@
 """Boundary and timing checks for eight peak loadouts, independent of parameter lookups."""
 import unittest
+from unittest.mock import patch
 
-from pvp import Battle
-from pvp.state import Cast
+from pvp import Battle, armor
+from pvp.session import Match
+from pvp.state import CURRENT_RULES, Cast
 from tests.pvp.test_pvp_kits import duel, unit
+from tests.pvp.test_pvp_trace import record
 
 
 def pair(uid, **options):
@@ -231,3 +234,49 @@ class PeakTiming(unittest.TestCase):
         self.assertEqual((b.party[0]['后继护盾'], b.party[0]['后继封属']), (500, 3))
         self.assertNotIn('后继护罩', b.party[0])
         self.assertEqual(v.memory['蚩庸之锁'], 0)
+
+
+@patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+class ArmorEntryClock(unittest.TestCase):
+    def test_2125_five_turns_feed_2527_on_the_default_fifth(self):
+        for version in (13, 14):
+            for entry in ('首发', '主动', '自动补位', '手动补位'):
+                with self.subTest(version=version, entry=entry):
+                    owner = dict(uid=4930, panel={'hp': 6000, 'spe': 1200})
+                    team = [owner] if entry == '首发' else [unit(4422, 1), owner]
+                    if entry == '手动补位':
+                        team.append(3432)
+                    game = Match(team, [unit(3056, 6000)], seed=1, rules_version=version)
+                    if entry == '主动':
+                        game.play('switch:1', 24779)
+                    elif entry != '首发':
+                        game.play(28090, 19366)
+                        if entry == '手动补位':
+                            game.play('switch:1', 'wait')
+                    b = game.battle
+                    self.assertEqual(b.front(0).uid, 4930)
+                    shifted = version >= 14 and entry in ('自动补位', '手动补位')
+                    for key in armor.MARKS:
+                        side = 0 if key in (armor.GOLD, armor.ROCK) else 1
+                        self.assertEqual(b.party[side][key], 6 if shifted else 5)
+                    game.play(38485, 24779)
+                    # Five remaining turns per mark yield four turns of protection.
+                    # An active switch has already spent one turn on each mark.
+                    self.assertEqual(b.party[0]['五行免粉'], 5 if shifted else 4)
+                    replay = Match.replay(record(game))
+                    self.assertEqual(replay.battle.snapshot(), b.snapshot())
+                    self.assertEqual(replay.battle.rng.getstate(), b.rng.getstate())
+
+    def test_2125_clear_during_replacement_neither_shortens_nor_stacks(self):
+        for during_start in (False, True):
+            b = Battle([4422, 4930], [3056], rules_version=14)
+            b.front(0).hp = 0
+            b.resolve_ko(during_start=during_start)
+            u = b.front(0)
+            self.assertEqual((b.turn, u.turn), (1, 1 if during_start else 2))
+            due = u.turn + 4
+            self.assertEqual(b.party[0][armor.GOLD], due)
+            b.pp(u, -99, [38483])
+            self.assertEqual(u.pp[38483], 5)
+            self.assertEqual(b.party[0][armor.GOLD], due)
+            self.assertEqual(sum('阵营获得金之肃革' in line for line in b.log), 1)
